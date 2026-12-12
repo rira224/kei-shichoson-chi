@@ -40,11 +40,23 @@
   .total{display:flex;align-items:baseline;gap:.5rem;line-height:1;margin:.75rem 0 0}
   .total .num{font-family:var(--serif);font-size:3.25rem;font-weight:600;font-variant-numeric:tabular-nums}
   .total .max{font-size:1rem;color:var(--dim);font-variant-numeric:tabular-nums}
-  .sub{margin:.5rem 0 0;font-size:.8125rem;color:var(--dim);font-variant-numeric:tabular-nums}
   .legend{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,auto);gap:.375rem 1rem;font-size:.8125rem}
   .legend li{display:flex;align-items:center;gap:.4375rem;white-space:nowrap}
   .swatch{display:inline-block;width:.8125rem;height:.8125rem;flex-shrink:0;border-radius:2px;border:1px solid var(--map-stroke)}
   .legend .cnt{margin-left:.375rem;color:var(--dim);font-variant-numeric:tabular-nums}
+
+  /* 達成率表（都道府県数/自治体数 × 点数関係なし/あり） */
+  .metrics{margin-top:1.25rem}
+  .metrics table{width:100%;border-collapse:collapse;border-top:1px solid var(--line-strong);border-bottom:1px solid var(--line-strong)}
+  .metrics th,.metrics td{padding:.625rem .5rem;text-align:left;vertical-align:top}
+  .metrics thead th{font-size:.8125rem;font-weight:600;color:var(--dim);border-bottom:1px solid var(--line)}
+  .metrics thead th:first-child{color:var(--ink);font-size:.9375rem;font-weight:700;letter-spacing:.18em}
+  .metrics thead .gloss{display:block;font-size:.75rem;font-weight:400}
+  .metrics tbody th{font-size:.875rem;font-weight:700;white-space:nowrap;width:6.5rem}
+  .metrics tbody tr + tr th,.metrics tbody tr + tr td{border-top:1px solid var(--line)}
+  .metrics .rate{font-family:var(--serif);font-size:1.375rem;font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums}
+  .metrics .actual{display:block;margin-top:.125rem;font-size:.8125rem;color:var(--dim);font-variant-numeric:tabular-nums}
+  .metrics .note{margin:.5rem 0 0;font-size:.75rem;color:var(--dim)}
 
   /* 共有リンク表示中の案内（静かなInfoトーン） */
   .banner{margin-top:1.25rem;background:var(--accent-light);border:1px solid var(--line);border-radius:4px;padding:.875rem 1rem;font-size:.875rem}
@@ -163,9 +175,33 @@
     <div>
       <div class="titlewrap"><span class="seal" aria-hidden="true">経</span><h1>経市町村値</h1></div>
       <p class="total"><span class="num" id="totalNum">0</span><span class="max">/ 8,705点</span></p>
-      <p class="sub" id="totalSub">達成率 0.0% ・ 0 / 1,741市町村</p>
     </div>
     <ul class="legend" id="legend" aria-label="凡例"></ul>
+  </section>
+
+  <section class="metrics" aria-label="達成率">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">達成率</th>
+          <th scope="col">点数関係なし<span class="gloss">0点か、1点以上か</span></th>
+          <th scope="col">点数関係あり<span class="gloss">0〜5点</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">都道府県数</th>
+          <td><span class="rate" id="mPrefRate">0.0%</span><span class="actual" id="mPrefActual">0 / 47都道府県</span></td>
+          <td><span class="rate" id="mPrefScoreRate">0.0%</span><span class="actual" id="mPrefScoreActual">0 / 235点</span></td>
+        </tr>
+        <tr>
+          <th scope="row">自治体数</th>
+          <td><span class="rate" id="mUnitRate">0.0%</span><span class="actual" id="mUnitActual">0 / 1,741自治体</span></td>
+          <td><span class="rate" id="mScoreRate">0.0%</span><span class="actual" id="mScoreActual">0 / 8,705点</span></td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="note">都道府県の点数は、県ごとに一番高いレベル（0〜5点）の合計です。</p>
   </section>
 
   <div class="banner" id="sharedBanner" hidden>
@@ -266,6 +302,8 @@ const levelLabel = (l) => (LEVELS.find((x) => x.level === l) || LEVELS[5]).label
 const STORAGE_KEY = "keishichosonchi-records-v1";
 const TOTAL_UNITS = DATA.meta.totalUnits;
 const MAX_SCORE = TOTAL_UNITS * 5;
+const TOTAL_PREFS = DATA.meta.prefectures.length; /* 47 */
+const MAX_PREF_SCORE = TOTAL_PREFS * 5; /* 県ごとの最高レベル（0〜5点）の合計の満点 */
 const PREF_META = new Map(DATA.meta.prefectures.map((p) => [p.code, p]));
 /* 市町村コードの並び順（共有リンクのビット列の順序） */
 const ORDER = [];
@@ -532,8 +570,26 @@ function buildPrefList() {
 function renderSummary() {
   const st = stats();
   $("totalNum").textContent = st.total.toLocaleString("ja-JP");
-  const pct = ((st.total / MAX_SCORE) * 100).toFixed(1);
-  $("totalSub").textContent = "達成率 " + pct + "% ・ " + st.visited.toLocaleString("ja-JP") + " / " + TOTAL_UNITS.toLocaleString("ja-JP") + "市町村";
+  /* 達成率 2項目×2軸
+     都道府県数×点数関係なし: 1点以上の市町村がある県の数 / 47
+     都道府県数×点数関係あり: 県ごとの最高レベル（0〜5点）の合計 / 235点
+     自治体数×点数関係なし:   1点以上の自治体の数 / 1,741
+     自治体数×点数関係あり:   合計点 / 8,705点 */
+  let prefVisited = 0, prefScore = 0;
+  for (const cur of st.pref.values()) {
+    if (cur.maxLevel >= 1) prefVisited += 1;
+    prefScore += cur.maxLevel;
+  }
+  const fmt = (n) => n.toLocaleString("ja-JP");
+  const pct1 = (value, max) => (max > 0 ? ((value / max) * 100).toFixed(1) : "0.0") + "%";
+  $("mPrefRate").textContent = pct1(prefVisited, TOTAL_PREFS);
+  $("mPrefActual").textContent = fmt(prefVisited) + " / " + fmt(TOTAL_PREFS) + "都道府県";
+  $("mPrefScoreRate").textContent = pct1(prefScore, MAX_PREF_SCORE);
+  $("mPrefScoreActual").textContent = fmt(prefScore) + " / " + fmt(MAX_PREF_SCORE) + "点";
+  $("mUnitRate").textContent = pct1(st.visited, TOTAL_UNITS);
+  $("mUnitActual").textContent = fmt(st.visited) + " / " + fmt(TOTAL_UNITS) + "自治体";
+  $("mScoreRate").textContent = pct1(st.total, MAX_SCORE);
+  $("mScoreActual").textContent = fmt(st.total) + " / " + fmt(MAX_SCORE) + "点";
   for (const l of LEVELS) {
     const el = $("legendCount" + l.level);
     if (el) el.textContent = (l.level === 0 ? TOTAL_UNITS - st.visited : st.counts[l.level]).toLocaleString("ja-JP");
